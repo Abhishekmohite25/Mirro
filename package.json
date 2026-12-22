@@ -1,0 +1,37 @@
+{
+  "name": "mirro",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Mirro — Realtime Collaborative Whiteboard with an AI Facilitator",
+  "packageManager": "pnpm@9.15.4",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build": "turbo run build",
+    "dev": "turbo run dev",
+    "dev:backend": "tsx scripts/dev-local.ts",
+    "db:migrate": "pnpm --filter @mirro/api migrate",
+    "test": "turbo run test",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "test:e2e": "vitest run tests/e2e-integration.test.ts",
+    "bench:2000": "vitest run tests/e2e-integration.test.ts -t \"2,000-object\""
+  },
+  "devDependencies": {
+    "@mirro/ai-worker": "workspace:*",
+    "@mirro/api": "workspace:*",
+    "@mirro/shared": "workspace:*",
+    "@mirro/sync": "workspace:*",
+    "@types/node": "^22.10.2",
+    "@types/ws": "^8.5.13",
+    "lib0": "^0.2.99",
+    "tsx": "^4.19.2",
+    "turbo": "^2.3.3",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8",
+    "ws": "^8.18.0",
+    "y-protocols": "^1.0.6",
+    "yjs": "^13.6.20"
+  }
+}

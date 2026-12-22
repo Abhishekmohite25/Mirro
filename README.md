@@ -2,123 +2,123 @@
 
 Mirro is an infinite collaborative whiteboard where teams run retrospectives, brainstorming sessions, and system design workshops concurrently — with conflict-free realtime syncing, seamless offline merging, sub-2-second loading on 2,000-object boards, and an asynchronous AI facilitator whose outputs land as normal, synced, undoable CRDT edits.
 
-> [!NOTE]
-> **Current Repository Status:** Architecture & Tech Stack finalized. No application code has been written yet.  
-> See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for the full multi-service blueprint, CRDT conflict-resolution walkthrough, persistence & compaction strategy, Redis Pub/Sub scaling, and universal AI undo design.
+See **[ARCHITECTURE.md](./ARCHITECTURE.md)** for the complete system design, CRDT conflict-resolution walkthrough, persistence & compaction strategy, Redis Pub/Sub scaling, and two-layer universal AI undo architecture.
 
 ---
 
-## Feature Matrix
+## Implemented Feature Matrix
 
 ### Mandatory Requirements (M1–M6)
-- **M1 — Workspaces & Permissions:** Auth (JWT + Argon2id), workspaces, boards, share links, and server-side RBAC (`owner`, `editor`, `commenter`, `viewer`) enforced on both REST API and WebSocket sync frames.
-- **M2 — Infinite Canvas:** Pan & zoom, sticky notes, rectangles, ellipses, standalone text, anchored connectors, named frames, select/multi-select/move/resize, and per-user undo/redo.
-- **M3 — Realtime Collaboration:** Yjs CRDT sync, live cursors & names, 10+ concurrent editors without conflicts, IndexedDB offline editing with delta merge on reconnect.
-- **M4 — Persistence & History:** PostgreSQL snapshot + incremental update log, distributed snapshot compaction, CRDT-safe version history restore, and **< 2s load time for 2,000-object boards**.
-- **M5 — Comments & Notifications:** Threaded comments anchored to objects, `@mentions`, and realtime SSE notifications.
+- **M1 — Workspaces & Permissions:** Argon2id + JWT auth, workspaces, boards, role-scoped share links (with expiration & revocation), and server-side RBAC (`owner`, `editor`, `commenter`, `viewer`) enforced on **both** Fastify REST API and WebSocket sync frames (`FORBIDDEN_READ_ONLY`).
+- **M2 — Infinite Canvas:** Custom HTML5 2D Canvas with pan & cursor-centered zoom, sticky notes, rectangles, ellipses, standalone text, auto-anchored connectors, named frames (moving children together), single/multi/marquee selection, 8-handle resize, inline `<textarea>` `Y.Text` editing, and per-user `Y.UndoManager` undo/redo.
+- **M3 — Realtime Collaboration:** Yjs CRDT sync, live awareness cursors/names/selections, 10+ concurrent editors without conflicts, IndexedDB offline editing (`y-indexeddb`) with State Vector delta merge on reconnect.
+- **M4 — Persistence & History:** PostgreSQL `BYTEA` snapshots + append-only update log (`0001_init.sql` + Drizzle ORM), Redis-locked `Y.mergeUpdates` compaction, CRDT-safe forward-diff version restore, and **< 2s load time for 2,000-object boards**.
+- **M5 — Comments & Notifications:** Threaded comments anchored to canvas objects, `@mentions` parser, unread comment pin badges on canvas, and realtime SSE notifications.
 - **M6 — AI Facilitator (Async, Synced & Undoable):**
-  - **(a) Cluster Sticky Notes:** Group selected stickies into labelled theme frames with non-overlapping layout.
-  - **(b) Text to Diagram:** Turn natural-language prompts into editable shapes and connectors.
-  - **(c) Board Summary:** Synthesize the board into a summary and action items.
-  - Progress streamed via SSE; results commit as a normal CRDT edit that is synced to everyone and undoable.
+  - **(a) Cluster Sticky Notes:** Groups selected/all stickies into non-overlapping labelled theme frames.
+  - **(b) Text to Diagram:** Turns natural-language prompts (e.g. *"draw the architecture of a URL shortener"*) into editable shapes & anchored connectors laid out with Dagre.
+  - **(c) Board Summary:** Synthesizes themes, decisions, and prioritized action items into a summary frame + side panel.
+  - Progress streamed via SSE; commits atomically via `MSG_SYNC_AI_EDIT` + collaborative `aiHistory` receipts so **every editor (including late joiners)** can undo AI edits.
 
-### Good-to-Have & Bonus Features (All In Scope)
-- **G1 — Exports & Templates:** Export boards to **PNG**, **SVG**, and **PDF**. Starter templates for **Retrospective** and **User Journey**.
-- **G2 — 2,000-Object Performance:** Smooth 60 FPS panning/zooming via `rbush` spatial indexing, frustum culling, and Level-of-Detail (LOD) rendering.
-- **Bonus — Multi-Instance Scaling:** Realtime sync scaled across **2+ sync server instances** via **Redis Pub/Sub**.
-- **Bonus — AI System Design Critique:** Reviews the board architecture and posts anchored threaded comments.
-- **Bonus — Voice to Sticky Notes:** Dictate ideas into CRDT sticky notes (Web Speech API live dictation + audio transcription fallback).
-
----
-
-## Finalized Tech Stack
-
-| Layer | Technology |
-| :--- | :--- |
-| **Monorepo** | All-TypeScript (`pnpm` workspaces + Turborepo) |
-| **Web Client** | Next.js (App Router), React 19, TypeScript, Tailwind CSS |
-| **Canvas Engine** | Custom HTML5 2D Canvas + `rbush` R-tree spatial index |
-| **CRDT & Offline** | `yjs`, `y-protocols`, `y-indexeddb` |
-| **API Service** | Fastify, Zod, Drizzle ORM, `pg`, Argon2id, JWT, SSE |
-| **Sync Server** | Node.js `ws`, `yjs`, `y-protocols`, `ioredis` (Redis Pub/Sub across 2+ instances) |
-| **AI Worker** | BullMQ + Redis 7, Vercel AI SDK (defaulting to **Gemini** via `@ai-sdk/google`, swappable to OpenAI/Anthropic/Groq), `dagre` / `elkjs` |
-| **Data Stores** | PostgreSQL 16 (`BYTEA` snapshots & updates + relational tables) & Redis 7 |
-| **Edge Proxy & Infra** | Nginx / Caddy + Docker Compose |
+### Good-to-Have & Bonus Features (All Implemented)
+- **G1 — Exports & Templates:** Client-side export to **PNG** (2x HiDPI), **SVG** (deterministic XML), and **PDF** (`pdf-lib`). Starter templates for **Sprint Retrospective** and **User Journey Map**.
+- **G2 — 2,000-Object Performance:** `rbush` R-tree spatial index (STR bulk loading), viewport frustum culling, dirty-flag `requestAnimationFrame` loop, and 3-tier Level-of-Detail (LOD) rendering.
+- **B1 — Multi-Instance Scaling:** Two stateless `services/sync` instances (`sync-1`, `sync-2`) behind Nginx relaying binary Yjs frames over Redis Pub/Sub (`messageBuffer`) with 16-byte `instanceId` echo suppression.
+- **B2 — AI System Design Critique:** Reviews board architecture nodes and posts anchored threaded comments attributed to **Mirro AI**.
+- **B3 — Voice to Sticky Notes:** Live dictation (Web Speech API) + Gemini audio transcription fallback into synced, undoable sticky notes.
 
 ---
 
-## High-Level Architecture
+## Quick Start
 
-```mermaid
-flowchart LR
-    B["Browser Clients (Canvas + Yjs + IndexedDB)"] --> P["Nginx / Caddy Reverse Proxy"]
-    P -->|"/"| W["apps/web (Next.js)"]
-    P -->|"/api/*"| A["services/api (Fastify + SSE)"]
-    P -->|"/ws/*"| S1["services/sync-1 (Yjs WS)"]
-    P -->|"/ws/*"| S2["services/sync-2 (Yjs WS)"]
-    A --> PG[("PostgreSQL 16")]
-    A --> R[("Redis 7 (Pub/Sub + BullMQ)")]
-    A -->|"Internal CRDT Gateway"| S1
-    S1 <-->|"Binary Pub/Sub"| R
-    S2 <-->|"Binary Pub/Sub"| R
-    S1 --> PG
-    S2 --> PG
-    AI["services/ai-worker (BullMQ + AI SDK)"] <--> R
-    AI --> LLM["Gemini / OpenAI / Anthropic / Groq"]
-    AI -->|"Internal CRDT Gateway"| S1
+### Option A — Full Production Stack (Docker Compose)
+
+```bash
+cp .env.example .env
+# Optional: set GOOGLE_GENERATIVE_AI_API_KEY (or another provider) in .env
+docker compose up --build
 ```
 
-For full sequence diagrams, CRDT data structures, compaction rules, and universal AI undo details, see [ARCHITECTURE.md](./ARCHITECTURE.md).
+Nginx serves everything from `http://localhost`:
+- `/` → `apps/web` (Next.js 15)
+- `/api/*` → `services/api` (Fastify REST + SSE)
+- `/ws/*` → `sync-1:4001` & `sync-2:4002` (Yjs WebSocket cluster via Redis Pub/Sub)
+
+### Option B — Local Development (No Docker Required)
+
+```bash
+pnpm install
+pnpm build
+
+# Terminal 1: starts API (:4000, eval hooks ON), sync-1 (:4001), sync-2 (:4002), and AI worker
+pnpm dev:backend
+
+# Terminal 2: starts Next.js frontend (:3000)
+pnpm --filter @mirro/web dev
+```
+
+Open `http://localhost:3000`, register an account, and create a board or pick a starter template.
 
 ---
 
 ## Automated Evaluation Test Hooks
 
-Enabled via `ENABLE_EVAL_HOOKS=true` (returns `404` when disabled). All object mutations route through the **exact same live Yjs CRDT** used by browser clients:
+Enabled via `ENABLE_EVAL_HOOKS=true` (returns `404` when disabled). All object mutations route through the **live Yjs CRDT** so connected browsers see changes immediately:
 
-| Method | Endpoint | Auth | Response / Notes |
+| Method | Endpoint | Auth | Response |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/eval/session` | None (env-gated) | Creates a board with 4 users and returns `{"board_id", "owner_token", "editor_token", "commenter_token", "viewer_token"}` |
-| `GET` | `/api/boards/{board_id}/objects` | `Authorization: Bearer <token>` | Returns `{"objects": [{"id", "type", "x", "y", "w", "h", "text", ...}]}` |
-| `POST` | `/api/boards/{board_id}/objects` | `Authorization: Bearer <token>` (`owner`/`editor`) | Body: `{"type": "sticky\|rect\|ellipse\|text\|connector\|frame", "x", "y", "w", "h", "text"}` → returns `{"id"}` |
-| `PATCH` | `/api/boards/{board_id}/objects/{id}` | `Authorization: Bearer <token>` (`owner`/`editor`) | Updates object fields via the live CRDT and broadcasts to all browsers |
+| `POST` | `/api/eval/session` | None (env-gated) | `{"board_id", "owner_token", "editor_token", "commenter_token", "viewer_token"}` |
+| `GET` | `/api/boards/{board_id}/objects` | `Bearer <token>` | `{"objects": [{"id", "type", "x", "y", "w", "h", "text", ...}]}` |
+| `POST` | `/api/boards/{board_id}/objects` | `Bearer <token>` (`owner`/`editor`) | Body: `{"type", "x", "y", "w", "h", "text"}` → `{"id"}` |
+| `PATCH` | `/api/boards/{board_id}/objects/{id}` | `Bearer <token>` (`owner`/`editor`) | Updates fields via live CRDT & broadcasts |
 
 ---
 
-## Planned Monorepo Layout
+## Verification & Benchmarks
 
-```text
-mirro/
-├── ARCHITECTURE.md      # Detailed system design (present)
-├── README.md            # Project overview (present)
-├── apps/
-│   └── web/             # Next.js + custom HTML5 2D Canvas + rbush
-├── services/
-│   ├── api/             # Fastify REST, RBAC, comments, SSE, eval hooks
-│   ├── sync/            # WebSocket Yjs sync server + Redis Pub/Sub + compaction
-│   └── ai-worker/       # BullMQ AI facilitator + Vercel AI SDK + layout engine
-├── packages/
-│   └── shared/          # Shared Zod schemas, Yjs helpers, WS protocol, templates
-└── infra/
-    └── nginx/           # Edge proxy routing /, /api/*, /ws/*
+```bash
+# Build all packages, services, and Next.js web app
+pnpm build
+
+# Type-check entire monorepo
+pnpm typecheck
+
+# Run all package unit & integration test suites
+pnpm test
+
+# Run full-stack E2E test (10 concurrent WS editors across sync-1/sync-2 + REST hooks + AI undo)
+pnpm test:e2e
+
+# Run 2,000-object cold load + rbush culling benchmark (< 2,000ms target)
+pnpm bench:2000
 ```
 
 ---
 
-## Implementation Roadmap
+## Monorepo Layout
 
-1. **Foundation & Shared Schema** — Monorepo scaffolding, Docker Compose (Postgres + Redis), `packages/shared`, DB migrations.
-2. **API, Auth & Eval Hooks** — Fastify service, workspaces/boards/RBAC/share links, eval endpoints.
-3. **Realtime Sync & Persistence** — Yjs WebSocket server, Redis Pub/Sub scaling (`sync-1`/`sync-2`), snapshot compaction, version restore.
-4. **Canvas 2D Engine & Collaboration UI** — Infinite canvas, `rbush` culling + LOD, all primitives, inline editing, offline IndexedDB, cursors, undo/redo.
-5. **Comments, Mentions & Notifications** — Anchored threads, `@mentions`, SSE notification stream.
-6. **AI Facilitator & Universal Undo** — Cluster stickies, text-to-diagram, board summary, system design critique, voice-to-stickies, two-layer AI undo.
-7. **Exports, Templates & Verification** — PNG/SVG/PDF export, templates, multi-browser concurrency & 2,000-object load benchmarks.
+```text
+├── apps/
+│   └── web/             # Next.js 15, React 19, Tailwind, HTML5 2D Canvas + rbush + exporters
+├── services/
+│   ├── api/             # Fastify REST, RBAC, Drizzle ORM, comments, SSE, eval hooks
+│   ├── sync/            # Node ws + Yjs rooms + Redis Pub/Sub + compaction + internal gateway
+│   └── ai-worker/       # BullMQ worker + Vercel AI SDK (Gemini default) + Dagre layouts
+├── packages/
+│   └── shared/          # Zod schemas, CRDT helpers, binary WS protocol, RBAC, templates
+├── infra/
+│   └── nginx/           # Edge proxy routing /, /api/*, /ws/* (blocking /internal/*)
+├── scripts/
+│   └── dev-local.ts     # Single-command local backend runner (no Docker required)
+├── tests/
+│   └── e2e-integration.test.ts  # 10-editor concurrency, offline merge, AI undo & 2k benchmark
+└── docker-compose.yml   # Full multi-service stack (proxy, web, api, sync-1/2, ai-worker, pg, redis)
+```
 
 ---
 
-## Key Walkthrough Topics Covered in `ARCHITECTURE.md`
+## Walkthrough Quick Reference
 
-- **CRDT Conflict Resolution:** Per-key Lamport LWW in `Y.Map`, character-level YATA merging in `Y.Text`, offline State Vector delta merge.
-- **Snapshots & Incremental Updates:** Hybrid PostgreSQL `BYTEA` snapshots + append-only update log with Redis-locked `Y.mergeUpdates` compaction and forward-diff restore.
-- **AI Edits Undoable for Everyone:** Tagged `MSG_SYNC_AI_EDIT` frames integrated with every active client's `Y.UndoManager`, plus persistent `aiHistory` inverse receipts in the `Y.Doc` for late joiners.
+- **CRDT Conflict Resolution:** Per-key Lamport LWW in `Y.Map`, character-level YATA merging in `Y.Text` (`applyTextDiff`), and State Vector delta sync on offline reconnect (`packages/shared/src/crdt.ts`).
+- **Snapshots & Incremental Updates:** Hybrid PostgreSQL `BYTEA` `board_snapshots` + append-only `board_updates` with Redis-locked `Y.mergeUpdates` compaction and CRDT-safe forward-diff restore (`services/sync/src/storage/postgres.ts`).
+- **Universal AI Undoability:** Tagged `MSG_SYNC_AI_EDIT` binary frames bracketed by `undoManager.stopCapturing()` for active editors, plus persistent `aiHistory` inverse receipts inside the `Y.Doc` for late joiners (`services/sync/src/rooms/room-manager.ts`, `apps/web/src/collab/provider.ts`).

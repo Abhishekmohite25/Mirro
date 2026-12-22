@@ -1,0 +1,41 @@
+# Fly.io configuration for Mirro Realtime Sync Cluster (2+ horizontally scaled instances)
+# Deploy from repo root:
+#   fly deploy -c infra/fly/fly.sync.toml
+
+app = "mirro-sync"
+primary_region = "sin" # Change to nearest region (e.g. bom, iad, fra, sin)
+
+[build]
+  dockerfile = "services/sync/Dockerfile"
+
+[env]
+  PORT = "4001"
+  STORAGE_MODE = "postgres"
+  COMPACT_MAX_UPDATES = "50"
+  COMPACT_MAX_BYTES = "262144"
+  ROOM_IDLE_DRAIN_MS = "30000"
+  PG_POOL_MAX = "10"
+
+[http_service]
+  internal_port = 4001
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 2
+  processes = ["app"]
+
+  [http_service.concurrency]
+    type = "connections"
+    hard_limit = 500
+    soft_limit = 400
+
+  [[http_service.checks]]
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

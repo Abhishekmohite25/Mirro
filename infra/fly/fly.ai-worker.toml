@@ -1,0 +1,20 @@
+# Fly.io configuration for Mirro Async AI Worker (BullMQ consumer)
+# Headless worker — no public HTTP port exposed.
+# Deploy from repo root:
+#   fly deploy -c infra/fly/fly.ai-worker.toml
+
+app = "mirro-ai-worker"
+primary_region = "sin" # Keep in same region as Redis, mirro-sync, and mirro-api
+
+[build]
+  dockerfile = "services/ai-worker/Dockerfile"
+
+[env]
+  SYNC_GATEWAY_URL = "http://mirro-sync.internal:4001"
+  API_INTERNAL_URL = "http://mirro-api.internal:4000"
+  AI_PROVIDER = "gemini"
+  AI_MODEL = "gemini-2.5-flash"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
