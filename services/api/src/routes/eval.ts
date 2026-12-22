@@ -14,6 +14,12 @@ export function registerEvalRoutes(app: FastifyInstance, config: ApiConfig, repo
       return reply.code(404).send({ error: 'Eval hooks are disabled' });
     }
 
+    if (config.syncPublicWakeUrl) {
+      void fetch(`${config.syncPublicWakeUrl.replace(/\/$/, '')}/health`, {
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => {});
+    }
+
     const suffix = randomUUID().slice(0, 8);
     const owner = await repo.createUser({
       email: `owner-${suffix}@eval.local`,

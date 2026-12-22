@@ -47,21 +47,35 @@ async function reportProgress(
 
 async function fetchWithWakeRetry(url: string, init: RequestInit): Promise<Response> {
   const wakeUrl = (process.env.SYNC_PUBLIC_WAKE_URL ?? '').replace(/\/$/, '');
-  const delays = [0, 400, 900];
+  const delays = [0, 600, 1200, 2000, 3000, 4000];
   let lastError: unknown;
+  let woke = false;
+
+  const wakeSync = async () => {
+    if (!wakeUrl || woke) return;
+    try {
+      const wakeRes = await fetch(`${wakeUrl}/health`, {
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (wakeRes.ok) woke = true;
+    } catch {
+      // Retry loop will handle transient failures
+    }
+  };
+
   for (let i = 0; i < delays.length; i++) {
     if (delays[i] > 0) await new Promise((r) => setTimeout(r, delays[i]));
     try {
       const res = await fetch(url, init);
       if ((res.status === 502 || res.status === 503 || res.status === 504) && i < delays.length - 1) {
-        if (wakeUrl) await fetch(`${wakeUrl}/health`).catch(() => {});
+        await wakeSync();
         continue;
       }
       return res;
     } catch (err) {
       lastError = err;
-      if (i < delays.length - 1 && wakeUrl) {
-        await fetch(`${wakeUrl}/health`).catch(() => {});
+      if (i < delays.length - 1) {
+        await wakeSync();
       }
     }
   }

@@ -42,6 +42,9 @@ export function registerVersionRoutes(
       const { boardId, versionId } = req.params as { boardId: string; versionId: string };
       const role = await resolveBoardRole(repo, boardId, req.auth!);
       if (!canManageVersions(role)) return reply.code(403).send({ error: 'Forbidden' });
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(versionId)) {
+        return reply.code(400).send({ error: 'Invalid version ID' });
+      }
       const { status, data } = await syncGateway.restoreVersion(boardId, versionId, req.auth!.sub);
       return reply.code(status).send(data);
     },

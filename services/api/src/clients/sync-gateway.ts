@@ -8,8 +8,21 @@ export class SyncGatewayClient {
   ) {}
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<{ status: number; data: T }> {
-    const delays = [0, 350, 700];
+    const delays = [0, 600, 1200, 2000, 3000, 4000];
     let lastError: unknown;
+    let woke = false;
+
+    const wakeSync = async () => {
+      if (!this.publicWakeUrl || woke) return;
+      try {
+        const wakeRes = await fetch(`${this.publicWakeUrl.replace(/\/$/, '')}/health`, {
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (wakeRes.ok) woke = true;
+      } catch {
+        // Retry loop will handle transient failures
+      }
+    };
 
     for (let attempt = 0; attempt < delays.length; attempt++) {
       if (delays[attempt] > 0) {
@@ -25,9 +38,7 @@ export class SyncGatewayClient {
           },
         });
         if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length - 1) {
-          if (this.publicWakeUrl) {
-            await fetch(`${this.publicWakeUrl.replace(/\/$/, '')}/health`).catch(() => {});
-          }
+          await wakeSync();
           continue;
         }
         const data = (await res.json()) as T;
@@ -35,8 +46,8 @@ export class SyncGatewayClient {
       } catch (err) {
         lastError = err;
         // On transient failure, wake sleeping Fly trial sync machine via public /health
-        if (attempt < delays.length - 1 && this.publicWakeUrl) {
-          await fetch(`${this.publicWakeUrl.replace(/\/$/, '')}/health`).catch(() => {});
+        if (attempt < delays.length - 1) {
+          await wakeSync();
         }
       }
     }
