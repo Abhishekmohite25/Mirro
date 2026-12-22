@@ -30,3 +30,4 @@ Thumbs.db
 
 # Separate cloned repo directory (untouched)
 Mirro/
+.neon
