@@ -28,12 +28,18 @@ export function CommentsPanel({
 }: CommentsPanelProps) {
   const [draft, setDraft] = useState('');
   const [replyTo, setReplyTo] = useState<string | null>(null);
+  const [filter, setFilter] = useState<'all' | 'open' | 'selected'>('all');
   const [submitting, setSubmitting] = useState(false);
 
   const canPost = role === 'owner' || role === 'editor' || role === 'commenter';
 
   // Group top-level comments and replies
-  const roots = comments.filter((c) => !c.parentCommentId);
+  const roots = comments.filter((c) => {
+    if (c.parentCommentId) return false;
+    if (filter === 'open') return !c.resolvedAt;
+    if (filter === 'selected') return selectedObjectId ? c.objectId === selectedObjectId : false;
+    return true;
+  });
   const repliesByParent = new Map<string, CommentDto[]>();
   for (const c of comments) {
     if (!c.parentCommentId) continue;
@@ -74,6 +80,22 @@ export function CommentsPanel({
         <button onClick={onClose} className="rounded-lg p-1 text-slate-400 hover:bg-slate-100">
           <X className="h-4 w-4" />
         </button>
+      </div>
+
+      <div className="flex items-center gap-1 border-b border-slate-100 bg-slate-50 px-3 py-2">
+        {(['all', 'open', 'selected'] as const).map((f) => (
+          <button
+            key={f}
+            onClick={() => setFilter(f)}
+            className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold capitalize transition ${
+              filter === f
+                ? 'bg-slate-900 text-white'
+                : 'text-slate-500 hover:bg-slate-200/70'
+            }`}
+          >
+            {f}
+          </button>
+        ))}
       </div>
 
       <div className="flex-1 overflow-y-auto p-3 space-y-3">

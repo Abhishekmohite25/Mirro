@@ -2,13 +2,14 @@
 # Deploy from repo root:
 #   fly deploy -c infra/fly/fly.sync.toml
 
-app = "mirro-sync"
-primary_region = "sin" # Change to nearest region (e.g. bom, iad, fra, sin)
+app = "mirro-sync-am25"
+primary_region = "sin"
 
 [build]
-  dockerfile = "services/sync/Dockerfile"
+  dockerfile = "../../services/sync/Dockerfile"
 
 [env]
+  HOST = "::"
   PORT = "4001"
   STORAGE_MODE = "postgres"
   COMPACT_MAX_UPDATES = "50"
@@ -38,4 +39,4 @@ primary_region = "sin" # Change to nearest region (e.g. bom, iad, fra, sin)
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "256mb"
+  memory = "512mb"

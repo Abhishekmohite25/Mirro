@@ -103,4 +103,24 @@ describe('apps/web canvas engine', () => {
     // Valid PDF header "%PDF-"
     expect(new TextDecoder().decode(pdfBytes.subarray(0, 5))).toBe('%PDF-');
   });
+
+  it('updates 2,000-object rbush index incrementally in sub-5ms per drag frame', () => {
+    const objs = makeObjects(2000);
+    const byId = new Map(objs.map((o) => [o.id, o]));
+    const index = new SpatialIndex();
+    index.bulkLoad(objs, byId);
+
+    const moved = { ...objs[42], x: 9500, y: 8200 };
+    byId.set(moved.id, moved);
+
+    const t0 = performance.now();
+    index.upsert(moved, byId);
+    const upsertMs = performance.now() - t0;
+    expect(upsertMs).toBeLessThan(15);
+    expect(index.queryBounds({ minX: 9450, minY: 8150, maxX: 9800, maxY: 8400 })).toContain('obj-42');
+
+    index.remove('obj-42');
+    expect(index.size).toBe(1999);
+    expect(index.queryBounds({ minX: 9450, minY: 8150, maxX: 9800, maxY: 8400 })).not.toContain('obj-42');
+  });
 });

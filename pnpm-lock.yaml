@@ -177,9 +177,6 @@ importers:
         specifier: ^3.24.1
         version: 3.25.76
     devDependencies:
-      '@mirro/api':
-        specifier: workspace:*
-        version: link:../api
       '@mirro/sync':
         specifier: workspace:*
         version: link:../sync
@@ -204,6 +201,9 @@ importers:
       '@fastify/cors':
         specifier: ^10.0.1
         version: 10.1.0
+      '@mirro/ai-worker':
+        specifier: workspace:*
+        version: link:../ai-worker
       '@mirro/shared':
         specifier: workspace:*
         version: link:../../packages/shared

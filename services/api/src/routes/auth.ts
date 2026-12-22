@@ -5,6 +5,7 @@ import { hashPassword, verifyPassword } from '../auth/password.js';
 import type { ApiConfig } from '../config.js';
 import type { ApiRepository } from '../db/repository.js';
 import { createAuthHook } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rate-limit.js';
 
 const AVATAR_COLORS = ['#2563eb', '#16a34a', '#ea580c', '#9333ea', '#db2777', '#0891b2', '#ca8a04'];
 
@@ -16,8 +17,9 @@ function pickColor(seed: string): string {
 
 export function registerAuthRoutes(app: FastifyInstance, config: ApiConfig, repo: ApiRepository) {
   const requireAuth = createAuthHook(config);
+  const authLimit = createRateLimiter({ windowMs: 60_000, max: 30, keyFn: (req) => req.ip || 'anon' });
 
-  app.post('/api/auth/register', async (req, reply) => {
+  app.post('/api/auth/register', { preHandler: authLimit }, async (req, reply) => {
     const parsed = RegisterSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid registration input', details: parsed.error.flatten() });
@@ -54,7 +56,7 @@ export function registerAuthRoutes(app: FastifyInstance, config: ApiConfig, repo
     }
   });
 
-  app.post('/api/auth/login', async (req, reply) => {
+  app.post('/api/auth/login', { preHandler: authLimit }, async (req, reply) => {
     const parsed = LoginSchema.safeParse(req.body);
     if (!parsed.success) {
       return reply.code(400).send({ error: 'Invalid login credentials' });

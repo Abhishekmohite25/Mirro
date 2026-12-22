@@ -82,8 +82,9 @@ export async function createSyncServer(options: {
     }
   });
 
+  const bindHost = process.env.HOST ?? '0.0.0.0';
   await new Promise<void>((resolve) => {
-    server.listen(config.port, '0.0.0.0', () => resolve());
+    server.listen(config.port, bindHost, () => resolve());
   });
 
   const addr = server.address();

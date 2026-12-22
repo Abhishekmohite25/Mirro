@@ -14,6 +14,7 @@ import {
   LOCAL_USER_ORIGIN,
   MSG_AWARENESS,
   MSG_ERROR,
+  MSG_PING,
   MSG_SYNC,
   MSG_SYNC_AI_EDIT,
   REMOTE_USER_ORIGIN,
@@ -42,6 +43,7 @@ export class MirroCollabProvider {
   private persistence: IndexeddbPersistence | null = null;
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
+  private pingTimer: number | null = null;
   private reconnectAttempts = 0;
   private destroyed = false;
   private status: ConnectionStatus = 'connecting';
@@ -74,13 +76,47 @@ export class MirroCollabProvider {
     if (typeof window !== 'undefined' && typeof window.indexedDB !== 'undefined') {
       try {
         this.persistence = new IndexeddbPersistence(`mirro-board-${boardId}`, this.doc);
+        // Once IndexedDB finishes loading any offline edits, re-sync State Vector
+        // with the server so offline deltas are guaranteed to merge even if WS opened first.
+        this.persistence.once('synced', () => {
+          this.sendSyncStep1();
+        });
       } catch {
         // gracefully continue without IDB if restricted
       }
     }
 
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.handleBrowserOnline);
+      window.addEventListener('offline', this.handleBrowserOffline);
+    }
+
     this.connect();
   }
+
+  private sendSyncStep1(): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    const syncEnc = encoding.createEncoder();
+    encoding.writeVarUint(syncEnc, MSG_SYNC);
+    syncProtocol.writeSyncStep1(syncEnc, this.doc);
+    this.ws.send(encoding.toUint8Array(syncEnc));
+  }
+
+  private handleBrowserOnline = (): void => {
+    if (this.destroyed) return;
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      if (this.reconnectTimer !== null) {
+        window.clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      this.reconnectAttempts = 0;
+      this.connect();
+    }
+  };
+
+  private handleBrowserOffline = (): void => {
+    this.setStatus('offline');
+  };
 
   private emitUndoState(): void {
     this.callbacks.onUndoChange?.(
@@ -109,10 +145,7 @@ export class MirroCollabProvider {
       this.setStatus('connected');
 
       // Send client StateVector (SyncStep1) for minimal delta merge (including offline edits)
-      const syncEnc = encoding.createEncoder();
-      encoding.writeVarUint(syncEnc, MSG_SYNC);
-      syncProtocol.writeSyncStep1(syncEnc, this.doc);
-      ws.send(encoding.toUint8Array(syncEnc));
+      this.sendSyncStep1();
 
       // Push initial awareness
       const awEnc = encoding.createEncoder();
@@ -122,6 +155,16 @@ export class MirroCollabProvider {
         awarenessProtocol.encodeAwarenessUpdate(this.awareness, [this.doc.clientID]),
       );
       ws.send(encoding.toUint8Array(awEnc));
+
+      // Keep WebSocket alive across proxies & NATs (20s MSG_PING)
+      if (this.pingTimer !== null) window.clearInterval(this.pingTimer);
+      this.pingTimer = window.setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          const pingEnc = encoding.createEncoder();
+          encoding.writeVarUint(pingEnc, MSG_PING);
+          ws.send(encoding.toUint8Array(pingEnc));
+        }
+      }, 20_000);
     };
 
     ws.onmessage = (evt: MessageEvent) => {
@@ -163,6 +206,10 @@ export class MirroCollabProvider {
     };
 
     ws.onclose = () => {
+      if (this.pingTimer !== null) {
+        window.clearInterval(this.pingTimer);
+        this.pingTimer = null;
+      }
       if (this.destroyed) return;
       this.setStatus('offline');
       this.ws = null;
@@ -229,6 +276,14 @@ export class MirroCollabProvider {
     if (this.reconnectTimer !== null) {
       window.clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
+    }
+    if (this.pingTimer !== null) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.handleBrowserOnline);
+      window.removeEventListener('offline', this.handleBrowserOffline);
     }
     this.doc.off('update', this.handleLocalDocUpdate);
     this.awareness.off('update', this.handleLocalAwarenessUpdate);

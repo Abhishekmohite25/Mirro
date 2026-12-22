@@ -6,6 +6,7 @@ export interface ApiConfig {
   jwtSecret: string;
   internalServiceSecret: string;
   syncGatewayUrl: string;
+  syncPublicWakeUrl: string;
   enableEvalHooks: boolean;
   googleApiKey: string;
   aiModel: string;
@@ -27,6 +28,7 @@ export function loadApiConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
     jwtSecret: process.env.JWT_SECRET ?? 'mirro-dev-jwt-secret-change-in-production',
     internalServiceSecret: process.env.INTERNAL_SERVICE_SECRET ?? 'mirro-dev-internal-secret',
     syncGatewayUrl: process.env.SYNC_GATEWAY_URL ?? 'http://localhost:4001',
+    syncPublicWakeUrl: process.env.SYNC_PUBLIC_WAKE_URL ?? '',
     enableEvalHooks: process.env.ENABLE_EVAL_HOOKS === 'true',
     googleApiKey: process.env.GOOGLE_GENERATIVE_AI_API_KEY ?? '',
     aiModel: process.env.AI_MODEL ?? 'gemini-2.5-flash',

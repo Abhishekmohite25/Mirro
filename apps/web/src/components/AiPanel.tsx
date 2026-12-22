@@ -33,13 +33,16 @@ export function AiPanel({
   onNotify,
 }: AiPanelProps) {
   const [prompt, setPrompt] = useState('draw the architecture of a URL shortener');
+  const [direction, setDirection] = useState<'LR' | 'TB'>('LR');
   const [activeJob, setActiveJob] = useState<AiJobDto | null>(null);
   const [summaryResult, setSummaryResult] = useState<Record<string, unknown> | null>(null);
   const [listening, setListening] = useState(false);
+  const [recording, setRecording] = useState(false);
   const [voiceText, setVoiceText] = useState('');
   const [busy, setBusy] = useState(false);
   const esRef = useRef<EventSource | null>(null);
   const recRef = useRef<{ stop(): void } | null>(null);
+  const mediaRecRef = useRef<MediaRecorder | null>(null);
 
   const canEditBoard = role === 'owner' || role === 'editor';
   const canCritique = role === 'owner' || role === 'editor' || role === 'commenter';
@@ -97,10 +100,58 @@ export function AiPanel({
 
   async function runDiagram() {
     try {
-      const res = await api.triggerAiDiagram(boardId, prompt, 'LR');
+      const res = await api.triggerAiDiagram(boardId, prompt, direction);
       watchJobProgress(res.jobId, res.job);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to generate diagram');
+    }
+  }
+
+  async function toggleAudioRecord() {
+    if (recording && mediaRecRef.current) {
+      mediaRecRef.current.stop();
+      setRecording(false);
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      onNotify('Audio recording is not supported in this browser.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mr = new MediaRecorder(stream);
+      const chunks: Blob[] = [];
+      mr.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+      mr.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+        const reader = new FileReader();
+        reader.onloadend = async () => {
+          const b64 = String(reader.result ?? '').split(',')[1] ?? '';
+          if (!b64) return;
+          setBusy(true);
+          try {
+            const res = await api.voiceToStickies(boardId, {
+              audioBase64: b64,
+              mimeType: blob.type || 'audio/webm',
+            });
+            onNotify(`Created ${res.ideas.length} sticky note(s) from audio`);
+          } catch (err) {
+            onNotify(err instanceof Error ? err.message : 'Audio transcription unavailable (configure Gemini key)');
+          } finally {
+            setBusy(false);
+          }
+        };
+        reader.readAsDataURL(blob);
+      };
+      mediaRecRef.current = mr;
+      mr.start();
+      setRecording(true);
+      onNotify('Recording audio... click Stop Rec when finished');
+    } catch {
+      onNotify('Microphone permission denied');
     }
   }
 
@@ -243,9 +294,22 @@ export function AiPanel({
 
         {/* (b) Text to Diagram */}
         <section className="rounded-xl border border-slate-200 p-3 space-y-2">
-          <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-            <Workflow className="h-3.5 w-3.5 text-emerald-600" />
-            <span>Text to Diagram</span>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+              <Workflow className="h-3.5 w-3.5 text-emerald-600" />
+              <span>Text to Diagram</span>
+            </div>
+            <div className="flex rounded-md border border-slate-200 overflow-hidden text-[10px] font-semibold">
+              {(['LR', 'TB'] as const).map((d) => (
+                <button
+                  key={d}
+                  onClick={() => setDirection(d)}
+                  className={`px-2 py-0.5 ${direction === d ? 'bg-slate-900 text-white' : 'bg-white text-slate-500'}`}
+                >
+                  {d}
+                </button>
+              ))}
+            </div>
           </div>
           <textarea
             value={prompt}
@@ -255,7 +319,7 @@ export function AiPanel({
             placeholder="Describe a system architecture..."
           />
           <div className="flex flex-wrap gap-1">
-            {['URL shortener', 'Realtime chat app'].map((chip) => (
+            {['URL shortener', 'Realtime chat app', 'E-commerce checkout', 'OAuth2 SSO', 'Video streaming'].map((chip) => (
               <button
                 key={chip}
                 onClick={() => setPrompt(`draw the architecture of a ${chip}`)}
@@ -328,16 +392,28 @@ export function AiPanel({
               <Mic className="h-3.5 w-3.5 text-sky-600" />
               <span>Voice to Sticky Notes</span>
             </div>
-            <button
-              onClick={toggleVoice}
-              disabled={!canEditBoard}
-              className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                listening ? 'bg-rose-100 text-rose-700' : 'bg-sky-50 text-sky-700'
-              }`}
-            >
-              {listening ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
-              {listening ? 'Stop' : 'Dictate'}
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={toggleVoice}
+                disabled={!canEditBoard}
+                className={`flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  listening ? 'bg-rose-100 text-rose-700' : 'bg-sky-50 text-sky-700'
+                }`}
+              >
+                {listening ? <MicOff className="h-3 w-3" /> : <Mic className="h-3 w-3" />}
+                {listening ? 'Stop' : 'Dictate'}
+              </button>
+              <button
+                onClick={toggleAudioRecord}
+                disabled={!canEditBoard || busy}
+                title="Fallback audio upload transcription (works in all browsers)"
+                className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                  recording ? 'bg-rose-600 text-white' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                }`}
+              >
+                {recording ? 'Stop Rec' : 'Record'}
+              </button>
+            </div>
           </div>
           <textarea
             value={voiceText}

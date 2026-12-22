@@ -5,7 +5,9 @@ import {
   Bell,
   ChevronLeft,
   Download,
+  Grid3X3,
   History,
+  Keyboard,
   LayoutTemplate,
   MessageSquare,
   Redo2,
@@ -27,7 +29,13 @@ interface TopBarProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  peers: Array<{ name: string; color: string }>;
+  onRenameBoard: (newTitle: string) => void;
+  peers: Array<{ name: string; color: string; cursor?: { x: number; y: number } | null }>;
+  onJumpToPeer: (cursor: { x: number; y: number }) => void;
+  snapToGrid: boolean;
+  onToggleSnap: () => void;
+  onOpenShortcuts: () => void;
+  openCommentCount: number;
   activePanel: 'ai' | 'comments' | 'history' | null;
   onTogglePanel: (panel: 'ai' | 'comments' | 'history') => void;
   onOpenShare: () => void;
@@ -47,6 +55,8 @@ const ROLE_STYLES: Record<Role, string> = {
 export function TopBar(props: TopBarProps) {
   const [showTpl, setShowTpl] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(props.boardTitle);
   const canWrite = props.role === 'owner' || props.role === 'editor';
 
   return (
@@ -64,9 +74,39 @@ export function TopBar(props: TopBarProps) {
           <div className="h-6 w-6 rounded-md bg-gradient-to-br from-blue-600 to-violet-600 flex items-center justify-center text-white text-xs font-bold">
             M
           </div>
-          <span className="max-w-[180px] truncate text-sm font-semibold text-slate-900">
-            {props.boardTitle}
-          </span>
+          {editingTitle && canWrite ? (
+            <input
+              autoFocus
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={() => {
+                setEditingTitle(false);
+                if (titleDraft.trim() && titleDraft.trim() !== props.boardTitle) {
+                  props.onRenameBoard(titleDraft.trim());
+                }
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                if (e.key === 'Escape') {
+                  setTitleDraft(props.boardTitle);
+                  setEditingTitle(false);
+                }
+              }}
+              className="w-40 rounded-md border border-blue-400 px-1.5 py-0.5 text-sm font-semibold text-slate-900 focus:outline-none"
+            />
+          ) : (
+            <button
+              onClick={() => {
+                if (!canWrite) return;
+                setTitleDraft(props.boardTitle);
+                setEditingTitle(true);
+              }}
+              title={canWrite ? 'Click to rename board' : props.boardTitle}
+              className="max-w-[180px] truncate text-sm font-semibold text-slate-900 hover:text-blue-600"
+            >
+              {props.boardTitle}
+            </button>
+          )}
         </div>
         <span className={`hidden sm:inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium capitalize ${ROLE_STYLES[props.role]}`}>
           {props.role}
@@ -91,14 +131,17 @@ export function TopBar(props: TopBarProps) {
         {props.peers.length > 0 && (
           <div className="hidden lg:flex items-center -space-x-2 mr-1.5">
             {props.peers.slice(0, 5).map((p, i) => (
-              <div
+              <button
                 key={i}
-                title={p.name}
+                title={p.cursor ? `Jump to ${p.name}` : p.name}
+                onClick={() => {
+                  if (p.cursor) props.onJumpToPeer(p.cursor);
+                }}
                 style={{ backgroundColor: p.color }}
-                className="h-7 w-7 rounded-full border-2 border-white flex items-center justify-center text-[11px] font-bold text-white shadow-sm"
+                className="h-7 w-7 rounded-full border-2 border-white flex items-center justify-center text-[11px] font-bold text-white shadow-sm hover:scale-110 transition"
               >
                 {p.name.slice(0, 1).toUpperCase()}
-              </div>
+              </button>
             ))}
             {props.peers.length > 5 && (
               <div className="h-7 w-7 rounded-full border-2 border-white bg-slate-200 flex items-center justify-center text-[10px] font-semibold text-slate-700">
@@ -196,6 +239,24 @@ export function TopBar(props: TopBarProps) {
         </div>
 
         <button
+          onClick={props.onToggleSnap}
+          title={props.snapToGrid ? 'Snap to Grid ON (G)' : 'Snap to Grid OFF (G)'}
+          className={`hidden sm:flex h-8 w-8 items-center justify-center rounded-lg transition ${
+            props.snapToGrid ? 'bg-blue-50 text-blue-600' : 'text-slate-600 hover:bg-slate-100'
+          }`}
+        >
+          <Grid3X3 className="h-4 w-4" />
+        </button>
+
+        <button
+          onClick={props.onOpenShortcuts}
+          title="Keyboard Shortcuts (?)"
+          className="hidden sm:flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100"
+        >
+          <Keyboard className="h-4 w-4" />
+        </button>
+
+        <button
           onClick={() => props.onTogglePanel('history')}
           title="Version History"
           className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
@@ -210,13 +271,18 @@ export function TopBar(props: TopBarProps) {
         <button
           onClick={() => props.onTogglePanel('comments')}
           title="Comments & @mentions"
-          className={`flex h-8 w-8 items-center justify-center rounded-lg transition ${
+          className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition ${
             props.activePanel === 'comments'
               ? 'bg-slate-900 text-white'
               : 'text-slate-600 hover:bg-slate-100'
           }`}
         >
           <MessageSquare className="h-4 w-4" />
+          {props.openCommentCount > 0 && (
+            <span className="absolute top-0.5 right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-violet-600 px-1 text-[10px] font-bold text-white">
+              {props.openCommentCount}
+            </span>
+          )}
         </button>
 
         <button

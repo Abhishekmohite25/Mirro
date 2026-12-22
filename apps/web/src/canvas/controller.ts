@@ -49,6 +49,8 @@ export interface ControllerCallbacks {
   onEditingChange?: (overlay: EditingOverlayState | null) => void;
   onToolReset?: (tool: ToolMode) => void;
   onReadOnlyAttempt?: () => void;
+  onSnapToggle?: (enabled: boolean) => void;
+  onToggleShortcuts?: () => void;
 }
 
 type DragState =
@@ -94,6 +96,8 @@ export class CanvasController {
   private editingObjectId: string | null = null;
   private drag: DragState | null = null;
   private spacePressed = false;
+  private snapToGrid = false;
+  private clipboard: BoardObject[] = [];
   private dirty = true;
   private rafId: number | null = null;
   private lastFrameTime = performance.now();
@@ -125,7 +129,58 @@ export class CanvasController {
     return canEdit(this.role);
   }
 
-  private handleDocChange = (): void => {
+  private handleDocChange = (events: Array<{ path: Array<string | number>; keysChanged?: Set<string> }>): void => {
+    // O(log N) incremental spatial index update for single/small edits instead of
+    // rebuilding all 2,000 objects on every drag frame or remote keystroke.
+    const changedIds = new Set<string>();
+    for (const evt of events) {
+      if (evt.path.length > 0 && typeof evt.path[0] === 'string') {
+        changedIds.add(evt.path[0]);
+      } else if (evt.path.length === 0 && evt.keysChanged) {
+        evt.keysChanged.forEach((k) => changedIds.add(k));
+      }
+    }
+
+    if (changedIds.size > 0 && changedIds.size <= 50 && this.objectsById.size > 0) {
+      const map = getObjectsMap(this.provider.doc);
+      // Include connectors anchored to any mutated object so their AABBs stay accurate
+      this.objectsById.forEach((o) => {
+        if (o.type === 'connector' && ((o.fromId && changedIds.has(o.fromId)) || (o.toId && changedIds.has(o.toId)))) {
+          changedIds.add(o.id);
+        }
+      });
+
+      let pruned = false;
+      for (const id of changedIds) {
+        const yMap = map.get(id);
+        if (!yMap) {
+          this.objectsById.delete(id);
+          this.spatial.remove(id);
+          if (this.selectedIds.delete(id)) pruned = true;
+          if (this.editingObjectId === id) this.stopEditing();
+        } else {
+          const obj = readObjectFromYMap(yMap);
+          if (obj) {
+            const prev = this.objectsById.get(id);
+            const renderObj: RenderObject = prev && prev.text === obj.text
+              ? {
+                  ...obj,
+                  _wrappedLines: prev._wrappedLines,
+                  _wrappedWidth: prev._wrappedWidth,
+                  _wrappedText: prev._wrappedText,
+                }
+              : obj;
+            this.objectsById.set(id, renderObj);
+            this.spatial.upsert(renderObj, this.objectsById);
+          }
+        }
+      }
+      this.callbacks.onObjectCountChange?.(this.objectsById.size);
+      if (pruned) this.callbacks.onSelectionChange?.(Array.from(this.selectedIds));
+      this.dirty = true;
+      return;
+    }
+
     this.rebuildScene();
     this.dirty = true;
   };
@@ -236,6 +291,129 @@ export class CanvasController {
       }
     }, LOCAL_USER_ORIGIN);
     this.setSelection([]);
+  }
+
+  setSnapToGrid(enabled: boolean): void {
+    this.snapToGrid = enabled;
+    this.callbacks.onSnapToggle?.(enabled);
+  }
+
+  getViewportBounds() {
+    return {
+      minX: this.camera.x,
+      minY: this.camera.y,
+      maxX: this.camera.x + this.width / this.camera.zoom,
+      maxY: this.camera.y + this.height / this.camera.zoom,
+    };
+  }
+
+  panToWorldPoint(wx: number, wy: number): void {
+    this.camera = {
+      ...this.camera,
+      x: wx - this.width / (2 * this.camera.zoom),
+      y: wy - this.height / (2 * this.camera.zoom),
+    };
+    this.callbacks.onCameraChange?.(this.camera);
+    if (this.editingObjectId) this.emitEditingOverlay();
+    this.dirty = true;
+  }
+
+  duplicateSelection(): void {
+    if (this.selectedIds.size === 0) return;
+    if (!this.isEditable()) {
+      this.callbacks.onReadOnlyAttempt?.();
+      return;
+    }
+    const items = Array.from(this.selectedIds)
+      .map((id) => this.objectsById.get(id))
+      .filter((o): o is RenderObject => Boolean(o));
+    this.pasteItems(items);
+  }
+
+  private pasteItems(items: BoardObject[]): void {
+    if (items.length === 0) return;
+    if (!this.isEditable()) {
+      this.callbacks.onReadOnlyAttempt?.();
+      return;
+    }
+    const newIds: string[] = [];
+    const oldToNew = new Map<string, string>();
+    this.provider.doc.transact(() => {
+      // First pass: non-connectors
+      for (const src of items) {
+        if (src.type === 'connector') continue;
+        const created = createObjectInDoc(
+          this.provider.doc,
+          {
+            type: src.type,
+            x: src.x + 28,
+            y: src.y + 28,
+            w: src.w,
+            h: src.h,
+            text: src.text,
+            color: src.color,
+            stroke: src.stroke,
+            parentFrameId: null,
+          },
+          this.provider.localUser.id,
+          LOCAL_USER_ORIGIN,
+        );
+        oldToNew.set(src.id, created.id);
+        newIds.push(created.id);
+      }
+      // Second pass: connectors referencing duplicated endpoints
+      for (const src of items) {
+        if (src.type !== 'connector') continue;
+        const created = createObjectInDoc(
+          this.provider.doc,
+          {
+            type: 'connector',
+            x: src.x + 28,
+            y: src.y + 28,
+            w: src.w,
+            h: src.h,
+            text: src.text,
+            stroke: src.stroke,
+            fromId: src.fromId ? (oldToNew.get(src.fromId) ?? null) : null,
+            toId: src.toId ? (oldToNew.get(src.toId) ?? null) : null,
+            fromAnchor: src.fromAnchor,
+            toAnchor: src.toAnchor,
+          },
+          this.provider.localUser.id,
+          LOCAL_USER_ORIGIN,
+        );
+        newIds.push(created.id);
+      }
+    }, LOCAL_USER_ORIGIN);
+    this.setSelection(newIds);
+  }
+
+  bringToFront(): void {
+    if (this.selectedIds.size === 0 || !this.isEditable()) return;
+    let maxZ = 0;
+    this.objectsById.forEach((o) => {
+      if (o.zIndex > maxZ) maxZ = o.zIndex;
+    });
+    this.provider.doc.transact(() => {
+      let nextZ = maxZ + 1;
+      for (const id of this.selectedIds) {
+        patchObjectInDoc(this.provider.doc, id, { zIndex: nextZ++ }, LOCAL_USER_ORIGIN);
+      }
+    }, LOCAL_USER_ORIGIN);
+  }
+
+  sendToBack(): void {
+    if (this.selectedIds.size === 0 || !this.isEditable()) return;
+    let minZ = 0;
+    this.objectsById.forEach((o) => {
+      if (o.zIndex < minZ) minZ = o.zIndex;
+    });
+    this.provider.doc.transact(() => {
+      let nextZ = minZ - 1;
+      for (const id of this.selectedIds) {
+        patchObjectInDoc(this.provider.doc, id, { zIndex: nextZ-- }, LOCAL_USER_ORIGIN);
+      }
+    }, LOCAL_USER_ORIGIN);
   }
 
   focusObject(objectId: string): void {
@@ -571,12 +749,13 @@ export class CanvasController {
       const dx = world.x - this.drag.startWorldX;
       const dy = world.y - this.drag.startWorldY;
       const items = this.drag.items;
+      const snap = (v: number) => (this.snapToGrid ? Math.round(v / 16) * 16 : v);
       this.provider.doc.transact(() => {
         for (const item of items) {
           patchObjectInDoc(
             this.provider.doc,
             item.id,
-            { x: item.origX + dx, y: item.origY + dy },
+            { x: snap(item.origX + dx), y: snap(item.origY + dy) },
             LOCAL_USER_ORIGIN,
           );
         }
@@ -669,6 +848,25 @@ export class CanvasController {
       this.setTool('select');
       this.callbacks.onToolReset?.('select');
       this.dirty = true;
+    } else if (this.drag?.kind === 'move') {
+      // Auto-parent dropped non-frame/non-connector objects inside any containing frame
+      const movedIds = this.drag.items.map((i) => i.id);
+      const frames = Array.from(this.objectsById.values()).filter((o) => o.type === 'frame');
+      this.provider.doc.transact(() => {
+        for (const id of movedIds) {
+          const obj = this.objectsById.get(id);
+          if (!obj || obj.type === 'frame' || obj.type === 'connector') continue;
+          const cx = obj.x + obj.w / 2;
+          const cy = obj.y + obj.h / 2;
+          const containing = frames.find(
+            (f) => cx >= f.x && cx <= f.x + f.w && cy >= f.y && cy <= f.y + f.h,
+          );
+          const nextParent = containing?.id ?? null;
+          if (obj.parentFrameId !== nextParent) {
+            patchObjectInDoc(this.provider.doc, id, { parentFrameId: nextParent }, LOCAL_USER_ORIGIN);
+          }
+        }
+      }, LOCAL_USER_ORIGIN);
     } else if (this.drag?.kind === 'pan') {
       this.canvas.style.cursor = this.tool === 'hand' ? 'grab' : 'default';
     }
@@ -719,15 +917,41 @@ export class CanvasController {
       this.canvas.style.cursor = 'grab';
       return;
     }
-    if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === 'z') {
+    const mod = evt.metaKey || evt.ctrlKey;
+    const key = evt.key.toLowerCase();
+
+    if (mod && key === 'z') {
       evt.preventDefault();
       if (evt.shiftKey) this.provider.redo();
       else this.provider.undo();
       return;
     }
-    if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === 'y') {
+    if (mod && key === 'y') {
       evt.preventDefault();
       this.provider.redo();
+      return;
+    }
+    if (mod && key === 'a') {
+      evt.preventDefault();
+      this.setSelection(Array.from(this.objectsById.keys()));
+      return;
+    }
+    if (mod && key === 'c') {
+      this.clipboard = Array.from(this.selectedIds)
+        .map((id) => this.objectsById.get(id))
+        .filter((o): o is RenderObject => Boolean(o));
+      return;
+    }
+    if (mod && key === 'v') {
+      if (this.clipboard.length > 0) {
+        evt.preventDefault();
+        this.pasteItems(this.clipboard);
+      }
+      return;
+    }
+    if (mod && key === 'd') {
+      evt.preventDefault();
+      this.duplicateSelection();
       return;
     }
     if (evt.key === 'Delete' || evt.key === 'Backspace') {
@@ -739,6 +963,59 @@ export class CanvasController {
       this.setSelection([]);
       this.setTool('select');
       this.callbacks.onToolReset?.('select');
+      return;
+    }
+    if (evt.key === ']') {
+      this.bringToFront();
+      return;
+    }
+    if (evt.key === '[') {
+      this.sendToBack();
+      return;
+    }
+    if (evt.key === '?') {
+      this.callbacks.onToggleShortcuts?.();
+      return;
+    }
+    if (
+      this.selectedIds.size > 0 &&
+      (evt.key === 'ArrowUp' || evt.key === 'ArrowDown' || evt.key === 'ArrowLeft' || evt.key === 'ArrowRight')
+    ) {
+      if (!this.isEditable()) return;
+      evt.preventDefault();
+      const step = evt.shiftKey ? 12 : 2;
+      const dx = evt.key === 'ArrowLeft' ? -step : evt.key === 'ArrowRight' ? step : 0;
+      const dy = evt.key === 'ArrowUp' ? -step : evt.key === 'ArrowDown' ? step : 0;
+      this.provider.doc.transact(() => {
+        for (const id of this.selectedIds) {
+          const obj = this.objectsById.get(id);
+          if (obj && obj.type !== 'connector') {
+            patchObjectInDoc(this.provider.doc, id, { x: obj.x + dx, y: obj.y + dy }, LOCAL_USER_ORIGIN);
+          }
+        }
+      }, LOCAL_USER_ORIGIN);
+      return;
+    }
+
+    // Single-key tool shortcuts (when no Ctrl/Meta held)
+    if (!mod && !evt.altKey) {
+      const toolMap: Record<string, ToolMode> = {
+        v: 'select',
+        h: 'hand',
+        s: 'sticky',
+        r: 'rect',
+        o: 'ellipse',
+        t: 'text',
+        c: 'connector',
+        f: 'frame',
+      };
+      if (toolMap[key]) {
+        const nextTool = toolMap[key];
+        this.setTool(nextTool);
+        this.callbacks.onToolReset?.(nextTool);
+      } else if (key === 'g') {
+        this.setSnapToGrid(!this.snapToGrid);
+      }
     }
   };
 

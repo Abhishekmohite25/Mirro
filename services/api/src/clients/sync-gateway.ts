@@ -4,19 +4,44 @@ export class SyncGatewayClient {
   constructor(
     private baseUrl: string,
     private internalSecret: string,
+    private publicWakeUrl = '',
   ) {}
 
   private async request<T>(path: string, init: RequestInit = {}): Promise<{ status: number; data: T }> {
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Internal-Secret': this.internalSecret,
-        ...(init.headers ?? {}),
-      },
-    });
-    const data = (await res.json()) as T;
-    return { status: res.status, data };
+    const delays = [0, 350, 700];
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt < delays.length; attempt++) {
+      if (delays[attempt] > 0) {
+        await new Promise((r) => setTimeout(r, delays[attempt]));
+      }
+      try {
+        const res = await fetch(`${this.baseUrl}${path}`, {
+          ...init,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Internal-Secret': this.internalSecret,
+            ...(init.headers ?? {}),
+          },
+        });
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < delays.length - 1) {
+          if (this.publicWakeUrl) {
+            await fetch(`${this.publicWakeUrl.replace(/\/$/, '')}/health`).catch(() => {});
+          }
+          continue;
+        }
+        const data = (await res.json()) as T;
+        return { status: res.status, data };
+      } catch (err) {
+        lastError = err;
+        // On transient failure, wake sleeping Fly trial sync machine via public /health
+        if (attempt < delays.length - 1 && this.publicWakeUrl) {
+          await fetch(`${this.publicWakeUrl.replace(/\/$/, '')}/health`).catch(() => {});
+        }
+      }
+    }
+
+    throw lastError instanceof Error ? lastError : new Error('Sync gateway unreachable');
   }
 
   async listObjects(boardId: string): Promise<{ objects: BoardObject[] }> {

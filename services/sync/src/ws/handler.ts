@@ -73,6 +73,25 @@ export async function handleWsConnection(
   };
   room.addClient(client);
 
+  // Server-side WebSocket liveness heartbeat (30s ping/pong) prevents ghost cursors
+  let isAlive = true;
+  ws.on('pong', () => {
+    isAlive = true;
+  });
+  const heartbeat = setInterval(() => {
+    if (!isAlive) {
+      clearInterval(heartbeat);
+      room.removeClient(ws);
+      ws.terminate();
+      return;
+    }
+    isAlive = false;
+    if (ws.readyState === ws.OPEN) {
+      ws.ping();
+    }
+  }, 30_000);
+  heartbeat.unref?.();
+
   // Send initial SyncStep1 (server state vector)
   const syncEnc = encoding.createEncoder();
   encoding.writeVarUint(syncEnc, MSG_SYNC);
@@ -182,11 +201,11 @@ export async function handleWsConnection(
     }
   });
 
-  ws.on('close', () => {
+  const cleanup = () => {
+    clearInterval(heartbeat);
     room.removeClient(ws);
-  });
+  };
 
-  ws.on('error', () => {
-    room.removeClient(ws);
-  });
+  ws.on('close', cleanup);
+  ws.on('error', cleanup);
 }

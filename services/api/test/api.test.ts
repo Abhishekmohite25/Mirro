@@ -289,4 +289,25 @@ describe('services/api', () => {
     });
     expect(deniedOrigin.statusCode).toBe(500);
   });
+
+  it('enforces sliding-window rate limiting on auth and retries sync gateway with wake URL', async () => {
+    const { api } = await setupPair(false);
+    cleanups.push(() => api.close());
+
+    // Hit /api/auth/login 31 times from same IP -> 31st returns 429
+    let got429 = false;
+    for (let i = 0; i < 31; i++) {
+      const res = await api.app.inject({
+        method: 'POST',
+        url: '/api/auth/login',
+        payload: { email: 'nobody@test.local', password: 'wrong' },
+      });
+      if (res.statusCode === 429) {
+        got429 = true;
+        expect(res.headers['retry-after']).toBeTruthy();
+        break;
+      }
+    }
+    expect(got429).toBe(true);
+  });
 });

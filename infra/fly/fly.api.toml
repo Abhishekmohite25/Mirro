@@ -2,18 +2,22 @@
 # Deploy from repo root:
 #   fly deploy -c infra/fly/fly.api.toml
 
-app = "mirro-api"
-primary_region = "sin" # Keep in same region as mirro-sync and Postgres for low latency
+app = "mirro-api-am25"
+primary_region = "sin"
 
 [build]
-  dockerfile = "services/api/Dockerfile"
+  dockerfile = "../../services/api/Dockerfile"
 
 [env]
+  HOST = "::"
   PORT = "4000"
   STORAGE_MODE = "postgres"
   AUTO_MIGRATE = "true"
   PG_POOL_MAX = "10"
-  SYNC_GATEWAY_URL = "http://mirro-sync.internal:4001"
+  SYNC_GATEWAY_URL = "http://mirro-sync-am25.internal:4001"
+  SYNC_PUBLIC_WAKE_URL = "https://mirro-sync-am25.fly.dev"
+  API_INTERNAL_URL = "http://127.0.0.1:4000"
+  ENABLE_EMBEDDED_AI_WORKER = "true"
   ENABLE_EVAL_HOOKS = "true"
   AI_PROVIDER = "gemini"
   AI_MODEL = "gemini-2.5-flash"
@@ -35,4 +39,4 @@ primary_region = "sin" # Keep in same region as mirro-sync and Postgres for low 
 
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "256mb"
+  memory = "512mb"

@@ -53,7 +53,11 @@ export async function createApiServer(options: {
     options.dispatcher ??
     (config.redisUrl ? new BullMqAiDispatcher(config.redisUrl) : new LocalAiDispatcher());
 
-  const syncGateway = new SyncGatewayClient(config.syncGatewayUrl, config.internalServiceSecret);
+  const syncGateway = new SyncGatewayClient(
+    config.syncGatewayUrl,
+    config.internalServiceSecret,
+    config.syncPublicWakeUrl,
+  );
 
   const app = Fastify({ logger: false, bodyLimit: 15 * 1024 * 1024 });
   await app.register(cors, {
@@ -107,7 +111,7 @@ export async function createApiServer(options: {
 
   let url = '';
   if (options.listen !== false) {
-    url = await app.listen({ port: config.port, host: '0.0.0.0' });
+    url = await app.listen({ port: config.port, host: process.env.HOST ?? '0.0.0.0' });
   }
 
   return {
@@ -141,10 +145,20 @@ if (
   process.argv[1]?.endsWith('services/api/dist/index.js') ||
   process.argv[1]?.endsWith('services\\api\\dist\\index.js')
 ) {
-  createApiServer().then((srv) => {
+  createApiServer().then(async (srv) => {
     console.log(`[mirro-api] listening on ${srv.url} (evalHooks=${srv.config.enableEvalHooks})`);
+    let embeddedWorker: { close(): Promise<void> } | null = null;
+    if (process.env.ENABLE_EMBEDDED_AI_WORKER === 'true' && srv.config.redisUrl) {
+      process.env.API_INTERNAL_URL ??= `http://127.0.0.1:${srv.config.port}`;
+      process.env.SYNC_GATEWAY_URL ??= srv.config.syncGatewayUrl;
+      process.env.INTERNAL_SERVICE_SECRET ??= srv.config.internalServiceSecret;
+      const { startAiWorker } = await import('@mirro/ai-worker');
+      embeddedWorker = startAiWorker().worker;
+      console.log('[mirro-api] embedded BullMQ AI worker started');
+    }
     const shutdown = async (signal: string) => {
       console.log(`[mirro-api] received ${signal}, shutting down gracefully...`);
+      if (embeddedWorker) await embeddedWorker.close();
       await srv.close();
       process.exit(0);
     };

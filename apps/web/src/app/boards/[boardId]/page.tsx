@@ -21,8 +21,10 @@ import type { Camera, ToolMode } from '@/canvas/types';
 import { AiPanel } from '@/components/AiPanel';
 import { CommentsPanel } from '@/components/CommentsPanel';
 import { HistoryPanel } from '@/components/HistoryPanel';
+import { Minimap } from '@/components/Minimap';
 import { NotificationsPopover } from '@/components/NotificationsPopover';
 import { ShareModal } from '@/components/ShareModal';
+import { ShortcutsModal } from '@/components/ShortcutsModal';
 import { Toolbar } from '@/components/Toolbar';
 import { TopBar } from '@/components/TopBar';
 import { ZoomBar } from '@/components/ZoomBar';
@@ -50,7 +52,9 @@ export default function BoardPage() {
   const [canRedo, setCanRedo] = useState(false);
   const [editing, setEditing] = useState<EditingOverlayState | null>(null);
   const [aiHistory, setAiHistory] = useState<AiHistoryEntry[]>([]);
-  const [peers, setPeers] = useState<Array<{ name: string; color: string }>>([]);
+  const [peers, setPeers] = useState<Array<{ name: string; color: string; cursor?: { x: number; y: number } | null }>>([]);
+  const [snapToGrid, setSnapToGrid] = useState(false);
+  const [showShortcuts, setShowShortcuts] = useState(false);
 
   const [activePanel, setActivePanel] = useState<'ai' | 'comments' | 'history' | null>(null);
   const [showShare, setShowShare] = useState(false);
@@ -163,11 +167,12 @@ export default function BoardPage() {
         getAiHistoryArray(provider.doc).observeDeep(syncHistory);
 
         const syncPeers = () => {
-          const list: Array<{ name: string; color: string }> = [];
+          const list: Array<{ name: string; color: string; cursor?: { x: number; y: number } | null }> = [];
           provider.awareness.getStates().forEach((st, cid) => {
             if (cid === provider.doc.clientID) return;
             const u = st.user as { name?: string; color?: string } | undefined;
-            if (u) list.push({ name: u.name ?? 'Guest', color: u.color ?? '#2563eb' });
+            const cursor = (st.cursor as { x: number; y: number } | null) ?? null;
+            if (u) list.push({ name: u.name ?? 'Guest', color: u.color ?? '#2563eb', cursor });
           });
           setPeers(list);
         };
@@ -182,6 +187,11 @@ export default function BoardPage() {
             onEditingChange: setEditing,
             onToolReset: setTool,
             onReadOnlyAttempt: () => notify(`Read-only mode (${resolvedRole})`),
+            onSnapToggle: (enabled) => {
+              setSnapToGrid(enabled);
+              notify(enabled ? 'Snap to grid enabled (16px)' : 'Snap to grid disabled');
+            },
+            onToggleShortcuts: () => setShowShortcuts((v) => !v),
           });
           controllerRef.current = ctrl;
         }
@@ -323,7 +333,21 @@ export default function BoardPage() {
         canRedo={canRedo}
         onUndo={() => providerRef.current?.undo()}
         onRedo={() => providerRef.current?.redo()}
+        onRenameBoard={async (newTitle) => {
+          try {
+            const { board: updated } = await api.updateBoardTitle(boardId, newTitle);
+            setBoard((cur) => (cur ? { ...cur, title: updated.title } : updated));
+            notify('Board renamed');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Rename failed');
+          }
+        }}
         peers={peers}
+        onJumpToPeer={(cursor) => controllerRef.current?.panToWorldPoint(cursor.x, cursor.y)}
+        snapToGrid={snapToGrid}
+        onToggleSnap={() => controllerRef.current?.setSnapToGrid(!snapToGrid)}
+        onOpenShortcuts={() => setShowShortcuts(true)}
+        openCommentCount={comments.filter((c) => !c.resolvedAt && !c.parentCommentId).length}
         activePanel={activePanel}
         onTogglePanel={(p) => setActivePanel((cur) => (cur === p ? null : p))}
         onOpenShare={() => {
@@ -346,8 +370,21 @@ export default function BoardPage() {
         hasSelection={selectedIds.length > 0}
         readOnly={role === 'viewer' || role === 'commenter'}
         onColorPick={(color) => controllerRef.current?.applyColorToSelection(color)}
+        onDuplicate={() => controllerRef.current?.duplicateSelection()}
+        onBringToFront={() => controllerRef.current?.bringToFront()}
+        onSendToBack={() => controllerRef.current?.sendToBack()}
         onDelete={() => controllerRef.current?.deleteSelection()}
       />
+
+      {controllerRef.current && (
+        <Minimap
+          objects={controllerRef.current.getAllObjects()}
+          viewport={controllerRef.current.getViewportBounds()}
+          onPanTo={(wx, wy) => controllerRef.current?.panToWorldPoint(wx, wy)}
+        />
+      )}
+
+      {showShortcuts && <ShortcutsModal onClose={() => setShowShortcuts(false)} />}
 
       <ZoomBar
         zoom={camera.zoom}

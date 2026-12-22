@@ -176,6 +176,77 @@ function createDeterministicFallbackAdapter(): LlmAdapter {
         };
       }
 
+      if (lower.includes('ecommerce') || lower.includes('e-commerce') || lower.includes('shop') || lower.includes('checkout') || lower.includes('payment')) {
+        return {
+          title: 'E-Commerce Checkout Architecture',
+          nodes: [
+            { id: 'client', type: 'ellipse', label: 'Web / Mobile Storefront', color: '#f3e8ff' },
+            { id: 'cdn', type: 'rect', label: 'CDN / Edge Cache', color: '#e0f2fe' },
+            { id: 'api', type: 'rect', label: 'Checkout API Gateway', color: '#bbf7d0' },
+            { id: 'cart', type: 'rect', label: 'Cart Service (Redis)', color: '#fecaca' },
+            { id: 'inventory', type: 'rect', label: 'Inventory Service', color: '#fef08a' },
+            { id: 'payment', type: 'rect', label: 'Payment Provider (Stripe)', color: '#e9d5ff' },
+            { id: 'orders', type: 'ellipse', label: 'Orders PostgreSQL DB', color: '#fed7aa' },
+            { id: 'events', type: 'rect', label: 'Order Events Queue', color: '#e0f2fe' },
+          ],
+          edges: [
+            { from: 'client', to: 'cdn', label: 'HTTPS' },
+            { from: 'cdn', to: 'api', label: 'POST /checkout' },
+            { from: 'api', to: 'cart', label: 'read cart' },
+            { from: 'api', to: 'inventory', label: 'reserve stock' },
+            { from: 'api', to: 'payment', label: 'charge' },
+            { from: 'api', to: 'orders', label: 'commit order' },
+            { from: 'api', to: 'events', label: 'email/fulfill' },
+          ],
+        };
+      }
+
+      if (lower.includes('auth') || lower.includes('oauth') || lower.includes('sso') || lower.includes('login') || lower.includes('identity')) {
+        return {
+          title: 'OAuth2 / SSO Auth Architecture',
+          nodes: [
+            { id: 'user', type: 'ellipse', label: 'User Browser', color: '#f3e8ff' },
+            { id: 'app', type: 'rect', label: 'Client Web App', color: '#e0f2fe' },
+            { id: 'idp', type: 'rect', label: 'Identity Provider (OAuth2)', color: '#bbf7d0' },
+            { id: 'auth', type: 'rect', label: 'Token / Auth Service', color: '#fef08a' },
+            { id: 'sessions', type: 'rect', label: 'Redis Session Store', color: '#fecaca' },
+            { id: 'usersdb', type: 'ellipse', label: 'Users DB (Argon2id)', color: '#fed7aa' },
+            { id: 'audit', type: 'rect', label: 'Security Audit Log', color: '#e9d5ff' },
+          ],
+          edges: [
+            { from: 'user', to: 'app', label: 'sign in' },
+            { from: 'app', to: 'idp', label: 'PKCE redirect' },
+            { from: 'idp', to: 'auth', label: 'auth code' },
+            { from: 'auth', to: 'usersdb', label: 'verify user' },
+            { from: 'auth', to: 'sessions', label: 'store refresh' },
+            { from: 'auth', to: 'audit', label: 'log event' },
+          ],
+        };
+      }
+
+      if (lower.includes('video') || lower.includes('youtube') || lower.includes('netflix') || lower.includes('stream')) {
+        return {
+          title: 'Video Streaming Platform Architecture',
+          nodes: [
+            { id: 'creator', type: 'ellipse', label: 'Creator Upload', color: '#f3e8ff' },
+            { id: 'viewer', type: 'ellipse', label: 'Viewers (HLS/DASH)', color: '#f3e8ff' },
+            { id: 'upload', type: 'rect', label: 'Upload API + Presigned URL', color: '#e0f2fe' },
+            { id: 'raw', type: 'ellipse', label: 'Object Storage (Raw)', color: '#fed7aa' },
+            { id: 'transcode', type: 'rect', label: 'Transcode Worker Queue', color: '#fef08a' },
+            { id: 'cdn', type: 'rect', label: 'Global Edge CDN', color: '#bbf7d0' },
+            { id: 'meta', type: 'ellipse', label: 'Video Metadata DB', color: '#fecaca' },
+          ],
+          edges: [
+            { from: 'creator', to: 'upload', label: 'request URL' },
+            { from: 'upload', to: 'raw', label: 'upload chunks' },
+            { from: 'raw', to: 'transcode', label: 'HLS encode' },
+            { from: 'transcode', to: 'cdn', label: 'publish segments' },
+            { from: 'viewer', to: 'cdn', label: 'stream video' },
+            { from: 'viewer', to: 'meta', label: 'comments/views' },
+          ],
+        };
+      }
+
       // General clean system diagram
       const shortTitle = prompt.length > 42 ? `${prompt.slice(0, 42)}...` : prompt;
       return {

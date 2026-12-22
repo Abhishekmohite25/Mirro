@@ -45,11 +45,34 @@ async function reportProgress(
   );
 }
 
+async function fetchWithWakeRetry(url: string, init: RequestInit): Promise<Response> {
+  const wakeUrl = (process.env.SYNC_PUBLIC_WAKE_URL ?? '').replace(/\/$/, '');
+  const delays = [0, 400, 900];
+  let lastError: unknown;
+  for (let i = 0; i < delays.length; i++) {
+    if (delays[i] > 0) await new Promise((r) => setTimeout(r, delays[i]));
+    try {
+      const res = await fetch(url, init);
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && i < delays.length - 1) {
+        if (wakeUrl) await fetch(`${wakeUrl}/health`).catch(() => {});
+        continue;
+      }
+      return res;
+    } catch (err) {
+      lastError = err;
+      if (i < delays.length - 1 && wakeUrl) {
+        await fetch(`${wakeUrl}/health`).catch(() => {});
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error('Request failed');
+}
+
 async function fetchBoardObjects(
   endpoints: WorkerEndpoints,
   boardId: string,
 ): Promise<BoardObject[]> {
-  const res = await fetch(
+  const res = await fetchWithWakeRetry(
     `${endpoints.syncGatewayUrl}/internal/boards/${encodeURIComponent(boardId)}/objects`,
     {
       headers: { 'X-Internal-Secret': endpoints.internalServiceSecret },
@@ -74,7 +97,7 @@ async function applyAiBatch(
     updates?: unknown[];
   },
 ): Promise<{ createdIds: string[]; updatedIds: string[] }> {
-  const res = await fetch(
+  const res = await fetchWithWakeRetry(
     `${endpoints.syncGatewayUrl}/internal/boards/${encodeURIComponent(boardId)}/ai-batch`,
     {
       method: 'POST',

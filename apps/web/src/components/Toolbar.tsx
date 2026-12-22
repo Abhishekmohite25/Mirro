@@ -1,7 +1,10 @@
 'use client';
 
 import {
+  ArrowDownToLine,
+  ArrowUpToLine,
   Circle,
+  Copy,
   Frame,
   Hand,
   MousePointer2,
@@ -20,6 +23,9 @@ interface ToolbarProps {
   hasSelection: boolean;
   readOnly: boolean;
   onColorPick: (color: string) => void;
+  onDuplicate: () => void;
+  onBringToFront: () => void;
+  onSendToBack: () => void;
   onDelete: () => void;
 }
 
@@ -40,6 +46,9 @@ export function Toolbar({
   hasSelection,
   readOnly,
   onColorPick,
+  onDuplicate,
+  onBringToFront,
+  onSendToBack,
   onDelete,
 }: ToolbarProps) {
   return (
@@ -81,10 +90,32 @@ export function Toolbar({
               />
             ))}
           </div>
+          <div className="my-0.5 h-px bg-slate-200" />
+          <button
+            title="Duplicate (Ctrl+D)"
+            onClick={onDuplicate}
+            className="flex h-9 w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 transition"
+          >
+            <Copy className="h-4 w-4" />
+          </button>
+          <button
+            title="Bring to Front (])"
+            onClick={onBringToFront}
+            className="flex h-9 w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 transition"
+          >
+            <ArrowUpToLine className="h-4 w-4" />
+          </button>
+          <button
+            title="Send to Back ([)"
+            onClick={onSendToBack}
+            className="flex h-9 w-10 items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 transition"
+          >
+            <ArrowDownToLine className="h-4 w-4" />
+          </button>
           <button
             title="Delete selected (Del)"
             onClick={onDelete}
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-rose-600 hover:bg-rose-50 transition"
+            className="flex h-9 w-10 items-center justify-center rounded-xl text-rose-600 hover:bg-rose-50 transition"
           >
             <Trash2 className="h-4 w-4" />
           </button>

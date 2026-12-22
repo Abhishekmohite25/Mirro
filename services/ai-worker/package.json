@@ -32,7 +32,6 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
-    "@mirro/api": "workspace:*",
     "@mirro/sync": "workspace:*",
     "@types/node": "^22.10.2",
     "tsup": "^8.3.5",

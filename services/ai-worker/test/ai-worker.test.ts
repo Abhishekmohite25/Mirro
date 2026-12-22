@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { BoardObject } from '@mirro/shared';
-import { createApiServer, InMemoryApiRepository, LocalAiDispatcher } from '@mirro/api';
+import { createApiServer, InMemoryApiRepository, LocalAiDispatcher } from '../../api/dist/index.js';
 import { createSyncServer, InMemorySyncStorage } from '@mirro/sync';
 import {
   computeClusterLayout,

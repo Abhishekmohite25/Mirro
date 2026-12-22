@@ -14,6 +14,7 @@ import type { ApiConfig } from '../config.js';
 import type { ApiRepository } from '../db/repository.js';
 import type { EventBus } from '../events/bus.js';
 import { createAuthHook, requireInternalSecret, resolveBoardRole } from '../middleware/auth.js';
+import { createRateLimiter } from '../middleware/rate-limit.js';
 import type { AiJobDispatcher } from '../queue/ai-queue.js';
 
 function segmentTranscriptIntoIdeas(transcript: string): string[] {
@@ -38,6 +39,7 @@ export function registerAiRoutes(
 ) {
   const requireAuth = createAuthHook(config);
   const checkInternal = requireInternalSecret(config);
+  const aiLimit = createRateLimiter({ windowMs: 60_000, max: 20 });
 
   async function submitJob(
     boardId: string,
@@ -50,7 +52,7 @@ export function registerAiRoutes(
     return job;
   }
 
-  app.post('/api/boards/:boardId/ai/cluster', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/boards/:boardId/ai/cluster', { preHandler: [requireAuth, aiLimit] }, async (req, reply) => {
     const { boardId } = req.params as { boardId: string };
     const role = await resolveBoardRole(repo, boardId, req.auth!);
     if (!canTriggerAiEdit(role)) return reply.code(403).send({ error: 'Forbidden' });
@@ -60,7 +62,7 @@ export function registerAiRoutes(
     return reply.code(202).send({ jobId: job.id, job });
   });
 
-  app.post('/api/boards/:boardId/ai/diagram', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/boards/:boardId/ai/diagram', { preHandler: [requireAuth, aiLimit] }, async (req, reply) => {
     const { boardId } = req.params as { boardId: string };
     const role = await resolveBoardRole(repo, boardId, req.auth!);
     if (!canTriggerAiEdit(role)) return reply.code(403).send({ error: 'Forbidden' });
@@ -70,7 +72,7 @@ export function registerAiRoutes(
     return reply.code(202).send({ jobId: job.id, job });
   });
 
-  app.post('/api/boards/:boardId/ai/summary', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/boards/:boardId/ai/summary', { preHandler: [requireAuth, aiLimit] }, async (req, reply) => {
     const { boardId } = req.params as { boardId: string };
     const role = await resolveBoardRole(repo, boardId, req.auth!);
     if (!canTriggerAiEdit(role)) return reply.code(403).send({ error: 'Forbidden' });
@@ -78,7 +80,7 @@ export function registerAiRoutes(
     return reply.code(202).send({ jobId: job.id, job });
   });
 
-  app.post('/api/boards/:boardId/ai/critique', { preHandler: requireAuth }, async (req, reply) => {
+  app.post('/api/boards/:boardId/ai/critique', { preHandler: [requireAuth, aiLimit] }, async (req, reply) => {
     const { boardId } = req.params as { boardId: string };
     const role = await resolveBoardRole(repo, boardId, req.auth!);
     if (!canTriggerAiCritique(role)) return reply.code(403).send({ error: 'Viewers cannot run critique' });

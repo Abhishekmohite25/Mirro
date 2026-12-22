@@ -130,18 +130,30 @@ export function ShareModal({
                     </div>
                   </div>
                   {isOwner && m.role !== 'owner' ? (
-                    <select
-                      value={m.role}
-                      onChange={async (e) => {
-                        await api.updateMemberRole(boardId, m.userId, e.target.value as Role);
-                        onRefresh();
-                      }}
-                      className="rounded-md border border-slate-200 px-2 py-1 text-[11px]"
-                    >
-                      <option value="editor">editor</option>
-                      <option value="commenter">commenter</option>
-                      <option value="viewer">viewer</option>
-                    </select>
+                    <div className="flex items-center gap-1.5">
+                      <select
+                        value={m.role}
+                        onChange={async (e) => {
+                          await api.updateMemberRole(boardId, m.userId, e.target.value as Role);
+                          onRefresh();
+                        }}
+                        className="rounded-md border border-slate-200 px-2 py-1 text-[11px]"
+                      >
+                        <option value="editor">editor</option>
+                        <option value="commenter">commenter</option>
+                        <option value="viewer">viewer</option>
+                      </select>
+                      <button
+                        onClick={async () => {
+                          await api.removeMember(boardId, m.userId);
+                          onRefresh();
+                        }}
+                        title="Remove member"
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   ) : (
                     <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium capitalize text-slate-600">
                       {m.role}
